@@ -476,6 +476,10 @@ function viewOverview(el){
   else head += '<th>Beste Runde</th><th>Abstand</th><th>Runden</th>';
   head += '<th>S1</th><th>S2</th><th>S3</th><th>Speedtrap</th><th>Reifen</th></tr>';
 
+  // Lila = schnellster der angezeigten Sektorwerte (je Sektor genau einer)
+  const shownBest = ['duration_sector_1', 'duration_sector_2', 'duration_sector_3'].map(k =>
+    Math.min(...D.order.map(n => D.stat.get(n).best?.[k]).filter(v => v > 0)));
+
   const rows = D.order.map((n, i) => {
     const st = D.stat.get(n), r = D.res.get(n), b = st.best, d = D.drv.get(n);
     let pos = r?.position ?? (D.result.length ? '' : (b ? i + 1 : ''));
@@ -495,7 +499,7 @@ function viewOverview(el){
     }
     ['duration_sector_1', 'duration_sector_2', 'duration_sector_3'].forEach((k, j) => {
       const v = b?.[k];
-      cells += `<td class="${v && v === D.bestS[j] ? 'purple' : ''}">${v ? v.toFixed(3) : '–'}</td>`;
+      cells += `<td class="${v && v === shownBest[j] ? 'purple' : ''}">${v ? v.toFixed(3) : '–'}</td>`;
     });
     cells += `<td>${st.top || '–'}</td>`;
     const tyres = race ? (D.stintsBy.get(n) || []).map(s => tyreDot(s.compound)).join('') : (b ? tyreDot(compoundOnLap(n, b.lap_number)) : '');
@@ -504,7 +508,8 @@ function viewOverview(el){
   }).join('');
 
   html += `<div class="card tblwrap"><table><thead>${head}</thead><tbody>${rows}</tbody></table>
-    <p class="muted" style="margin:8px 0 0;font-size:12px">Sektoren = Sektorzeiten der jeweils besten Runde. <span class="purple">Lila</span> = Bestwert der Session.</p></div>`;
+    <p class="muted" style="margin:8px 0 0;font-size:12px">Sektoren = Sektorzeiten der jeweils besten Runde. <span class="purple">Lila</span> = schnellster Wert je Sektor in dieser Tabelle.
+    Die theoretische Bestzeit oben nutzt dagegen die besten Sektoren aus allen Runden.</p></div>`;
   el.innerHTML = html;
 }
 
