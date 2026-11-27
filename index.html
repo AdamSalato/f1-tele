@@ -233,8 +233,10 @@ async function loadYear(year, h = new URLSearchParams(), autoFallback = false){
     m, sessions: sessions.filter(s => s.meeting_key === m.meeting_key).sort(byStart)
   })).filter(g => g.sessions.length);
 
+  // Neue Saison noch nicht gestartet (z. B. im Januar) → automatisch die Vorsaison zeigen
+  const started = S.groups.some(g => g.sessions.some(s => status(s) !== 'future'));
+  if (autoFallback && year > FIRST_YEAR && (!S.groups.length || !started)) return loadYear(year - 1, h, false);
   if (!S.groups.length){
-    if (autoFallback && year > FIRST_YEAR) return loadYear(year - 1, h, false);
     $('#meetingSel').innerHTML = ''; $('#sessionTabs').innerHTML = ''; $('#meetingInfo').innerHTML = '';
     $('#view').innerHTML = `<div class="notice"><h3>Noch keine Daten für ${year}</h3>Wähle oben eine frühere Saison.</div>`;
     return;
@@ -803,11 +805,32 @@ function viewControl(el){
 function viewStandings(el){
   el.innerHTML = '<div class="loader">Lade WM-Stand …</div>';
   const y = S.year;
-  Promise.all([api(`${JOL}/${y}/driverStandings.json`), api(`${JOL}/${y}/constructorStandings.json`)]).then(([ds_, cs]) => {
+  // Teamfarben kommen von OpenF1 (Fahrerliste der letzten abgeschlossenen Session dieser Saison)
+  const lastDone = S.groups.flatMap(g => g.sessions).filter(s => status(s) === 'done').at(-1);
+  const colorsP = lastDone ? api(`${OF}/drivers?session_key=${lastDone.session_key}`).catch(() => []) : Promise.resolve([]);
+  Promise.all([api(`${JOL}/${y}/driverStandings.json`), api(`${JOL}/${y}/constructorStandings.json`), colorsP]).then(([ds_, cs, ofDrivers]) => {
     if (S.view !== 'standings' || S.year !== y) return;
     const dl = ds_?.MRData?.StandingsTable?.StandingsLists?.[0], cl = cs?.MRData?.StandingsTable?.StandingsLists?.[0];
-    const dr = (dl?.DriverStandings || []).map(s => `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td><td>${esc(s.Driver.givenName)} <b>${esc(s.Driver.familyName)}</b></td><td class="muted">${esc(s.Constructors?.at(-1)?.name || '')}</td><td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`).join('');
-    const cr = (cl?.ConstructorStandings || []).map(s => `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td><td><b>${esc(s.Constructor.name)}</b></td><td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`).join('');
+    const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+    const byCode = new Map(), byLast = new Map();
+    ofDrivers.forEach(d => { if (d.team_colour){ byCode.set(norm(d.name_acronym), '#' + d.team_colour); byLast.set(norm(d.last_name), '#' + d.team_colour); } });
+    const drvColor = D => byCode.get(norm(D.code)) || byLast.get(norm(D.familyName)) || '#555';
+    const teamColor = {};
+    (dl?.DriverStandings || []).forEach(s => {
+      const c = s.Constructors?.at(-1)?.constructorId, col = drvColor(s.Driver);
+      if (c && col !== '#555' && !teamColor[c]) teamColor[c] = col;
+    });
+    const cell = (col, html) => `<div class="drv"><span class="bar" style="background:${col}"></span>${html}</div>`;
+    const dr = (dl?.DriverStandings || []).map(s => {
+      const col = drvColor(s.Driver), team = s.Constructors?.at(-1);
+      return `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td>
+        <td>${cell(col, `${esc(s.Driver.givenName)} <b>${esc(s.Driver.familyName)}</b>`)}</td>
+        <td class="muted">${team ? cell(teamColor[team.constructorId] || col, esc(team.name)) : ''}</td>
+        <td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`;
+    }).join('');
+    const cr = (cl?.ConstructorStandings || []).map(s => `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td>
+      <td>${cell(teamColor[s.Constructor.constructorId] || '#555', `<b>${esc(s.Constructor.name)}</b>`)}</td>
+      <td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`).join('');
     el.innerHTML = `<p class="muted">Stand nach Lauf ${esc(dl?.round || '–')} der Saison ${y}</p><div class="grid2">
       <div class="card tblwrap"><h3 style="margin:0 0 8px">Fahrer</h3><table><thead><tr><th>Pos</th><th>Fahrer</th><th>Team</th><th>Punkte</th><th>Siege</th></tr></thead><tbody>${dr || '<tr><td colspan="5" class="muted">Keine Daten.</td></tr>'}</tbody></table></div>
       <div class="card tblwrap"><h3 style="margin:0 0 8px">Konstrukteure</h3><table><thead><tr><th>Pos</th><th>Team</th><th>Punkte</th><th>Siege</th></tr></thead><tbody>${cr || '<tr><td colspan="4" class="muted">Keine Daten.</td></tr>'}</tbody></table></div></div>`;
