@@ -67,6 +67,49 @@ tr:hover td{background:#1c2029}
 .telctrl label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
 .telctrl select{width:100%}
 canvas#track{width:100%;max-width:520px;aspect-ratio:1/1;display:block;margin:auto}
+/* Zeitplan-Kacheln */
+.sched summary{cursor:pointer;list-style:none;position:relative;padding-right:120px}
+.sched summary::-webkit-details-marker{display:none}
+.sched summary::after{content:"▾ einklappen";position:absolute;right:0;top:2px;color:var(--muted);font-size:12px}
+.sched:not([open]) summary::after{content:"▸ Zeitplan anzeigen"}
+.schedTitle{font-size:16px}
+.schedNext{margin-top:6px}
+.sGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
+.sTile{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+.sTile.past{opacity:.4}
+.sTile.next{border-color:var(--accent);background:#2a1214}
+.sName{font-weight:700}
+.sDay{color:var(--muted);font-size:12px}
+.sTime{font-size:18px;font-weight:600;margin-top:2px}
+.sCd{color:var(--muted);font-size:12px}
+.sTile.next .sCd{color:var(--accent)}
+
+/* Handy */
+@media (max-width:700px){
+  body{font-size:13px}
+  header{padding:10px 12px;gap:8px}
+  header h1{font-size:17px}
+  .ctrl{width:100%}
+  .ctrl select{flex:1;min-width:0}
+  #nextRace{display:none}               /* steht im Zeitplan direkt darunter */
+  main{padding:10px 10px 30px}
+  #meetingInfo h2{font-size:18px}
+  .sched summary{padding-right:0}
+  .sched summary::after{position:static;display:block;margin-top:6px}
+  .sGrid{grid-template-columns:1fr 1fr}
+  .sTime{font-size:17px}
+  /* Tabs als waagerecht wischbare Leiste */
+  .tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:4px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto}
+  .cards{grid-template-columns:1fr 1fr;gap:8px}
+  .kpi .val{font-size:17px}
+  .card{padding:10px}
+  th,td{padding:5px 6px}
+  .fn,.hideM{display:none}              /* volle Namen & Teamspalte ausblenden */
+  .stintRow{grid-template-columns:52px 1fr;gap:6px}
+  .grid2{gap:10px}
+}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:20px}
 footer a{color:var(--muted)}
 </style>
@@ -81,7 +124,7 @@ footer a{color:var(--muted)}
   <div id="nextRace"></div>
 </header>
 <main>
-  <div id="schedule"></div>
+  <div id="schedule"><div class="card muted">Lade Zeitplan …</div></div>
   <div id="meetingInfo"></div>
   <nav id="sessionTabs" class="tabs"></nav>
   <nav id="viewTabs" class="tabs"></nav>
@@ -444,7 +487,7 @@ function errorBox(e){
 
 function drvCell(n){
   const d = S.data.drv.get(n);
-  return `<div class="drv"><span class="bar" style="background:${d._col}"></span><b>${esc(d.name_acronym)}</b> <span class="muted">${esc(d.full_name || '')}</span></div>`;
+  return `<div class="drv"><span class="bar" style="background:${d._col}"></span><b>${esc(d.name_acronym)}</b> <span class="muted fn">${esc(d.full_name || '')}</span></div>`;
 }
 function tyreDot(c){ const col = TYRE[c] || '#777'; return `<span class="tyre" title="${esc(c || '?')}" style="border-color:${col}">${esc(c)}</span>`; }
 function compoundOnLap(n, lap){
@@ -470,7 +513,7 @@ function viewOverview(el){
     <div class="card kpi"><div class="lbl">Wetter (zuletzt)</div><div class="val">${w ? w.air_temperature + ' °C' : '–'}</div><div class="sub">${w ? `Strecke ${w.track_temperature} °C · ${w.rainfall ? 'Regen' : 'trocken'}` : ''}</div></div>
   </div>`;
 
-  let head = '<tr><th>Pos</th><th>Fahrer</th><th>Team</th>';
+  let head = '<tr><th>Pos</th><th>Fahrer</th><th class="hideM">Team</th>';
   if (race) head += '<th>Zeit / Abstand</th><th>Runden</th><th>Stopps</th><th>Schnellste</th>';
   else if (isQ) head += '<th>Q1</th><th>Q2</th><th>Q3</th><th>Runden</th>';
   else head += '<th>Beste Runde</th><th>Abstand</th><th>Runden</th>';
@@ -484,7 +527,7 @@ function viewOverview(el){
     const st = D.stat.get(n), r = D.res.get(n), b = st.best, d = D.drv.get(n);
     let pos = r?.position ?? (D.result.length ? '' : (b ? i + 1 : ''));
     if (r?.dnf) pos = 'DNF'; if (r?.dns) pos = 'DNS'; if (r?.dsq) pos = 'DSQ';
-    let cells = `<td><b>${esc(pos)}</b></td><td>${drvCell(n)}</td><td class="muted">${esc(d.team_name)}</td>`;
+    let cells = `<td><b>${esc(pos)}</b></td><td>${drvCell(n)}</td><td class="muted hideM">${esc(d.team_name)}</td>`;
     const fbCls = b && fb && b === fb ? 'purple' : '';
     if (race){
       let t = '–';
@@ -846,7 +889,7 @@ function viewStandings(el){
 function loadNextRace(){
   api(`${JOL}/current/next.json`).then(j => {
     const r = j?.MRData?.RaceTable?.Races?.[0];
-    if (!r) { $('#nextRace').textContent = 'Saison beendet – kein weiteres Rennen geplant.'; return; }
+    if (!r) { $('#nextRace').textContent = 'Saison beendet – kein weiteres Rennen geplant.'; $('#schedule').innerHTML = '<div class="card muted">Saison beendet – der neue Rennkalender erscheint hier, sobald er veröffentlicht ist.</div>'; return; }
     const at = o => o?.date ? new Date(`${o.date}T${o.time || '12:00:00Z'}`) : null;
     const list = [
       ['FP1', at(r.FirstPractice)], ['FP2', at(r.SecondPractice)], ['FP3', at(r.ThirdPractice)],
@@ -857,23 +900,29 @@ function loadNextRace(){
     $('#nextRace').innerHTML = `Nächstes Rennen: <b>${esc(r.raceName)}</b> · ${dtf.format(race)} (${relTime(+race)})`;
     renderSchedule(r, list);
     setInterval(() => renderSchedule(r, list), 60e3);
-  }).catch(() => {});
+  }).catch(() => { $('#schedule').innerHTML = ''; });
 }
 
 function renderSchedule(r, list){
   const now = Date.now();
   const next = list.find(x => +x[1] > now);
-  const rows = list.map(([name, t]) => {
+  const tiles = list.map(([name, t]) => {
     const past = +t < now, isNext = next && t === next[1];
-    return `<tr style="${past ? 'opacity:.45' : ''}${isNext ? ';background:#2a1214' : ''}">
-      <td><b>${esc(name)}</b></td><td>${esc(wd.format(t))}</td><td><b>${esc(hm.format(t))}</b></td>
-      <td class="muted">${past ? 'vorbei' : relTime(+t)}</td></tr>`;
+    return `<div class="sTile ${past ? 'past' : ''} ${isNext ? 'next' : ''}">
+      <div class="sName">${esc(name)}</div>
+      <div class="sDay">${esc(wd.format(t))}</div>
+      <div class="sTime">${esc(hm.format(t))}</div>
+      <div class="sCd">${past ? 'vorbei' : relTime(+t)}</div></div>`;
   }).join('');
   const loc = r.Circuit ? `${r.Circuit.circuitName} · ${r.Circuit.Location?.locality || ''}, ${r.Circuit.Location?.country || ''}` : '';
-  $('#schedule').innerHTML = `<details class="card" ${localStorage.getItem('f1SchedClosed') ? '' : 'open'}>
-    <summary style="cursor:pointer"><b>Zeitplan: ${esc(r.raceName)}</b>
-      <span class="muted"> · ${esc(loc)}${next ? ` · als Nächstes: <b style="color:var(--text)">${esc(next[0])}</b> ${relTime(+next[1])}` : ''}</span></summary>
-    <div class="tblwrap" style="margin-top:10px"><table><thead><tr><th>Session</th><th>Tag</th><th>Uhrzeit (deutsche Zeit)</th><th>Countdown</th></tr></thead><tbody>${rows}</tbody></table></div>
+  let closed = false; try { closed = !!localStorage.getItem('f1SchedClosed'); } catch(_){}
+  $('#schedule').innerHTML = `<details class="card sched" ${closed ? '' : 'open'}>
+    <summary>
+      <div class="schedTitle">Nächstes Wochenende: <b>${esc(r.raceName)}</b></div>
+      <div class="muted" style="font-size:12px">${esc(loc)}</div>
+      ${next ? `<div class="schedNext">Als Nächstes: <b>${esc(next[0])}</b> · ${esc(dtf.format(next[1]))} · <span style="color:var(--accent)">${relTime(+next[1])}</span></div>` : ''}
+    </summary>
+    <div class="sGrid">${tiles}</div>
   </details>`;
   $('#schedule details').ontoggle = e => { try { e.target.open ? localStorage.removeItem('f1SchedClosed') : localStorage.setItem('f1SchedClosed', '1'); } catch(_){} };
 }
