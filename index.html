@@ -119,6 +119,13 @@ canvas#track{width:100%;max-width:520px;aspect-ratio:1/1;display:block;margin:au
   .stintRow{grid-template-columns:52px 1fr;gap:6px}
   .grid2{gap:10px}
 }
+.badge{display:inline-block;font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px;margin-left:6px;vertical-align:middle;letter-spacing:.3px}
+.badge.champ{background:rgba(212,175,55,.16);color:#e8c766;border:1px solid rgba(212,175,55,.5)}
+.badge.alive{background:rgba(47,208,107,.12);color:var(--green);border:1px solid rgba(47,208,107,.4)}
+tr.champRow td{background:rgba(212,175,55,.07)}
+tr.champRow td:first-child{box-shadow:inset 3px 0 0 #d4af37}
+tr.aliveRow td:first-child{box-shadow:inset 3px 0 0 var(--green)}
+tr.outRow td{opacity:.6}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:20px 20px max(20px,env(safe-area-inset-bottom))}
 #offline{display:none;background:#3a2a00;color:#ffd12e;text-align:center;font-size:12px;padding:5px}
 body.off #offline{display:block}
@@ -868,7 +875,7 @@ function viewStandings(el){
   // Teamfarben kommen von OpenF1 (Fahrerliste der letzten abgeschlossenen Session dieser Saison)
   const lastDone = S.groups.flatMap(g => g.sessions).filter(s => status(s) === 'done').at(-1);
   const colorsP = lastDone ? api(`${OF}/drivers?session_key=${lastDone.session_key}`).catch(() => []) : Promise.resolve([]);
-  Promise.all([api(`${JOL}/${y}/driverStandings.json`), api(`${JOL}/${y}/constructorStandings.json`), colorsP]).then(([ds_, cs, ofDrivers]) => {
+  Promise.all([api(`${JOL}/${y}/driverStandings.json`), api(`${JOL}/${y}/constructorStandings.json`), colorsP, api(`${JOL}/${y}.json?limit=100`).catch(() => null)]).then(([ds_, cs, ofDrivers, sched]) => {
     if (S.view !== 'standings' || S.year !== y) return;
     const dl = ds_?.MRData?.StandingsTable?.StandingsLists?.[0], cl = cs?.MRData?.StandingsTable?.StandingsLists?.[0];
     const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
@@ -881,19 +888,77 @@ function viewStandings(el){
       if (c && col !== '#555' && !teamColor[c]) teamColor[c] = col;
     });
     const cell = (col, html) => `<div class="drv"><span class="bar" style="background:${col}"></span>${html}</div>`;
-    const dr = (dl?.DriverStandings || []).map(s => {
+
+    /* ---- Titelrechnung: wer kann rechnerisch noch Meister werden? ---- */
+    const races = sched?.MRData?.RaceTable?.Races || [];
+    const round = +(dl?.round || 0), now = Date.now();
+    const at = o => o?.date ? +new Date(`${o.date}T${o.time || '12:00:00Z'}`) : 0;
+    // Vorsichtig zählen: offen ist, was noch nicht gewertet ODER noch nicht gefahren ist
+    const openRaces = races.filter(r => +r.round > round || at(r) > now - 3 * 36e5);
+    const openSprints = races.filter(r => r.Sprint && (+r.round > round || at(r.Sprint) > now - 2 * 36e5));
+    const fl = y <= 2024 ? 1 : 0;                       // Punkt für schnellste Runde bis 2024
+    const maxDrv = openRaces.length * (25 + fl) + openSprints.length * 8;
+    const maxTeam = openRaces.length * (25 + 18 + fl) + openSprints.length * (8 + 7);
+    const over = races.length > 0 && openRaces.length === 0 && openSprints.length === 0;
+
+    function title(list){
+      const pts = list.map(s => +s.points);
+      const lead = Math.max(...pts, 0);
+      return {lead, pts};
+    }
+    function judge(list, maxRem){
+      const {lead, pts} = title(list);
+      const alive = pts.map(p => p + maxRem >= lead && lead > 0);
+      // Meister: Saison vorbei → P1; sonst P1 uneinholbar vorn
+      let champ = -1;
+      if (list.length && lead > 0){
+        if (over) champ = 0;
+        else if (pts.slice(1).every(p => p + maxRem < pts[0])) champ = 0;
+      }
+      const aliveCount = alive.filter(Boolean).length;
+      // Markierung nur sinnvoll, wenn schon jemand raus ist
+      const showAlive = champ < 0 && aliveCount < list.length;
+      return {lead, pts, alive, champ, aliveCount, showAlive};
+    }
+    const DL = dl?.DriverStandings || [], CL = cl?.ConstructorStandings || [];
+    const JD = judge(DL, maxDrv), JC = judge(CL, maxTeam);
+
+    const mark = (J, i) => {
+      if (J.champ === i) return ` <span class="badge champ">🏆 ${over ? 'Weltmeister' : 'Weltmeister (vorzeitig)'}</span>`;
+      if (J.champ < 0 && J.showAlive && J.alive[i]) return ' <span class="badge alive" title="kann rechnerisch noch Meister werden">im Titelrennen</span>';
+      return '';
+    };
+    const rowCls = (J, i) => J.champ === i ? 'champRow' : (J.champ < 0 && J.showAlive && J.alive[i]) ? 'aliveRow' : (J.champ >= 0 || J.showAlive) ? 'outRow' : '';
+    const gap = (J, i) => i === 0 || !J.lead ? '' : '−' + (J.lead - J.pts[i]);
+
+    const dr = DL.map((s, i) => {
       const col = drvColor(s.Driver), team = s.Constructors?.at(-1);
-      return `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td>
-        <td>${cell(col, `${esc(s.Driver.givenName)} <b>${esc(s.Driver.familyName)}</b>`)}</td>
-        <td class="muted">${team ? cell(teamColor[team.constructorId] || col, esc(team.name)) : ''}</td>
-        <td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`;
+      return `<tr class="${rowCls(JD, i)}"><td><b>${esc(s.position ?? s.positionText)}</b></td>
+        <td>${cell(col, `${esc(s.Driver.givenName)} <b>${esc(s.Driver.familyName)}</b>${mark(JD, i)}`)}</td>
+        <td class="muted hideM">${team ? cell(teamColor[team.constructorId] || col, esc(team.name)) : ''}</td>
+        <td><b>${esc(s.points)}</b></td><td class="muted">${gap(JD, i)}</td><td>${esc(s.wins)}</td></tr>`;
     }).join('');
-    const cr = (cl?.ConstructorStandings || []).map(s => `<tr><td><b>${esc(s.position ?? s.positionText)}</b></td>
-      <td>${cell(teamColor[s.Constructor.constructorId] || '#555', `<b>${esc(s.Constructor.name)}</b>`)}</td>
-      <td><b>${esc(s.points)}</b></td><td>${esc(s.wins)}</td></tr>`).join('');
-    el.innerHTML = `<p class="muted">Stand nach Lauf ${esc(dl?.round || '–')} der Saison ${y}</p><div class="grid2">
-      <div class="card tblwrap"><h3 style="margin:0 0 8px">Fahrer</h3><table><thead><tr><th>Pos</th><th>Fahrer</th><th>Team</th><th>Punkte</th><th>Siege</th></tr></thead><tbody>${dr || '<tr><td colspan="5" class="muted">Keine Daten.</td></tr>'}</tbody></table></div>
-      <div class="card tblwrap"><h3 style="margin:0 0 8px">Konstrukteure</h3><table><thead><tr><th>Pos</th><th>Team</th><th>Punkte</th><th>Siege</th></tr></thead><tbody>${cr || '<tr><td colspan="4" class="muted">Keine Daten.</td></tr>'}</tbody></table></div></div>`;
+    const cr = CL.map((s, i) => `<tr class="${rowCls(JC, i)}"><td><b>${esc(s.position ?? s.positionText)}</b></td>
+      <td>${cell(teamColor[s.Constructor.constructorId] || '#555', `<b>${esc(s.Constructor.name)}</b>${mark(JC, i)}`)}</td>
+      <td><b>${esc(s.points)}</b></td><td class="muted">${gap(JC, i)}</td><td>${esc(s.wins)}</td></tr>`).join('');
+
+    // Infozeile zur Titelentscheidung
+    const sumLine = (J, who, maxRem) => {
+      if (!J.lead) return '';
+      if (J.champ >= 0) return over ? '' : `${who}: Titel ist entschieden.`;
+      if (!J.showAlive) return `${who}: rechnerisch können noch alle Meister werden.`;
+      return `${who}: noch <b>${J.aliveCount}</b> im Titelrennen.`;
+    };
+    let info;
+    if (!DL.length) info = `Für ${y} wurde noch kein Rennen gewertet – rechnerisch kann jeder Meister werden.`;
+    else if (over) info = `Saison ${y} abgeschlossen nach ${round} Rennen.`;
+    else info = `Stand nach Lauf ${round} von ${races.length || '?'} · offen: ${openRaces.length} Rennen${openSprints.length ? ` + ${openSprints.length} Sprints` : ''}
+      · max. noch ${maxDrv} Punkte pro Fahrer / ${maxTeam} pro Team<br>${sumLine(JD, 'Fahrer', maxDrv)} ${sumLine(JC, 'Konstrukteure', maxTeam)}`;
+
+    el.innerHTML = `<p class="muted">${info}</p><div class="grid2">
+      <div class="card tblwrap"><h3 style="margin:0 0 8px">Fahrer</h3><table><thead><tr><th>Pos</th><th>Fahrer</th><th class="hideM">Team</th><th>Punkte</th><th>Rückstand</th><th>Siege</th></tr></thead><tbody>${dr || '<tr><td colspan="6" class="muted">Keine Daten.</td></tr>'}</tbody></table></div>
+      <div class="card tblwrap"><h3 style="margin:0 0 8px">Konstrukteure</h3><table><thead><tr><th>Pos</th><th>Team</th><th>Punkte</th><th>Rückstand</th><th>Siege</th></tr></thead><tbody>${cr || '<tr><td colspan="5" class="muted">Keine Daten.</td></tr>'}</tbody></table></div></div>
+      <p class="muted" style="font-size:12px">„Im Titelrennen“ = kann rechnerisch noch Meister werden (eigene Punkte + maximal mögliche Punkte ≥ Punkte des Führenden). Wird erst angezeigt, sobald jemand keine Chance mehr hat.</p>`;
   }).catch(e => { el.innerHTML = errorBox(e); });
 }
 
